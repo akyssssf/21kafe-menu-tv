@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a6c4a">
+  <meta name="robots" content="noindex">
+  <title>21 Kafe Menu TV</title>
+  <style>
+    :root { --bg: #07241a; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+    body { cursor: default; }
+    body.idle { cursor: none; }
+    .stage { position: fixed; inset: 0; background: var(--bg) url(poster.jpg) center / contain no-repeat; }  /* first frame shows while the video buffers */
+    video {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: contain; background: transparent;
+      opacity: 0; pointer-events: none;
+    }
+    video.on { opacity: 1; }
+    .hint {
+      position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+      padding: 10px 18px; border-radius: 999px;
+      background: rgba(0,0,0,.55); color: #fff; font: 500 15px/1 -apple-system, "Helvetica Neue", Arial, sans-serif;
+      opacity: 0; transition: opacity .6s ease; pointer-events: none; white-space: nowrap;
+    }
+    .hint.show { opacity: 1; }
+    noscript { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font: 20px sans-serif; }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <video id="a" muted playsinline preload="auto" disablepictureinpicture></video>
+    <video id="b" muted playsinline preload="auto" disablepictureinpicture></video>
+  </div>
+  <div class="hint" id="hint">Klik atau tekan F untuk layar penuh</div>
+  <noscript>Aktifkan JavaScript untuk memutar video menu.</noscript>
+
+<script>
+(() => {
+  'use strict';
+  // ── config ─────────────────────────────────────────────────────────────
+  const LANDSCAPE = 'menu-landscape.mp4';
+  const PORTRAIT  = 'menu-portrait.mp4';          // optional; used on vertical screens if the file exists
+  const kiosk = new URLSearchParams(location.search).has('kiosk');   // ?kiosk hides the hint
+
+  const a = document.getElementById('a'), b = document.getElementById('b');
+  const hint = document.getElementById('hint');
+  const stage = document.getElementById('stage');
+  const vids = [a, b];
+  let cur = 0, src = LANDSCAPE, swapping = false, wake = null;
+
+  // ── pick the right file for the screen orientation ───────────────────────
+  async function pickSource() {
+    if (!matchMedia('(orientation: portrait)').matches) return LANDSCAPE;
+    try { const r = await fetch(PORTRAIT, {method: 'HEAD', cache: 'no-store'}); if (r.ok) return PORTRAIT; } catch (_) {}
+    return LANDSCAPE;
+  }
+
+  // ── gapless loop: the next copy waits on frame 0, hidden; at the last frame we flip to it.
+  //    The video's first and last frames are identical, so the swap is invisible. ──
+  function prime(v) { v.src = src; v.load(); v.pause(); v.currentTime = 0; }
+  function show(v) { vids.forEach((x) => x.classList.toggle('on', x === v)); }
+
+  async function start() {
+    src = await pickSource();
+    vids.forEach(prime);
+    show(vids[cur]);
+    try { await vids[cur].play(); } catch (_) { /* autoplay blocked: the first click will start it */ }
+    requestAnimationFrame(tick);
+  }
+
+  function swap() {
+    if (swapping) return; swapping = true;
+    const prev = vids[cur], next = vids[1 - cur];
+    next.currentTime = 0;
+    const go = () => { show(next); cur = 1 - cur; setTimeout(() => { prev.pause(); prev.currentTime = 0; swapping = false; }, 250); };
+    const p = next.play();
+    (p && p.then ? p : Promise.resolve()).then(go).catch(() => { go(); });
+  }
+
+  function tick() {
+    const v = vids[cur];
+    if (v.duration && !swapping && v.currentTime >= v.duration - 0.045) swap();
+    if (v.paused && !v.ended && !document.hidden && !swapping) v.play().catch(() => {});
+    requestAnimationFrame(tick);
+  }
+  vids.forEach((v) => v.addEventListener('ended', () => { if (v === vids[cur]) swap(); }));
+
+  // ── keep it running unattended ───────────────────────────────────────────
+  function recover() { const t = vids[cur].currentTime; vids.forEach(prime); vids[cur].currentTime = t; vids[cur].play().catch(() => {}); }
+  vids.forEach((v) => { v.addEventListener('error', () => setTimeout(recover, 3000)); v.addEventListener('stalled', () => setTimeout(() => { if (v === vids[cur] && v.readyState < 3) recover(); }, 6000)); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { vids[cur].play().catch(() => {}); lockScreen(); } });
+  async function lockScreen() { try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (_) {} }
+  addEventListener('online', recover);
+  addEventListener('orientationchange', () => location.reload());
+
+  // reload once a day so a long-running TV picks up a newly deployed video
+  setTimeout(() => location.reload(), 24 * 60 * 60 * 1000);
+
+  // ── fullscreen + idle cursor ─────────────────────────────────────────────
+  const fs = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {}));
+  stage.addEventListener('click', () => { vids[cur].play().catch(() => {}); fs(); });
+  addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') fs(); });
+  let idle; const wakeCursor = () => { document.body.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => document.body.classList.add('idle'), 2000); };
+  addEventListener('mousemove', wakeCursor); wakeCursor();
+  if (!kiosk) { setTimeout(() => hint.classList.add('show'), 600); setTimeout(() => hint.classList.remove('show'), 5200); }
+  document.addEventListener('fullscreenchange', () => hint.classList.remove('show'));
+
+  lockScreen(); start();
+})();
+</script>
+</body>
+</html>
